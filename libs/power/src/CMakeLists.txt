@@ -74,3 +74,19 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/power_export.h
     DESTINATION ${KDE_INSTALL_INCLUDEDIR}/Maui/Core/Power
     COMPONENT Devel)
+
+target_precompile_headers(${PROJECT_NAME} PRIVATE
+    <QDebug>
+    <QFileInfo>
+    <QGuiApplication>
+    <QQmlEngine>
+    <QQuickWindow>
+)
+
+target_precompile_headers(${PROJECT_NAME}plugin PRIVATE
+    <QDebug>
+    <QFileInfo>
+    <QGuiApplication>
+    <QQmlEngine>
+    <QQuickWindow>
+)

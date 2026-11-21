@@ -84,3 +84,11 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/audio_export.h
     DESTINATION ${KDE_INSTALL_INCLUDEDIR}/Maui/Core/Audio
     COMPONENT Devel)
+
+target_precompile_headers(${PROJECT_NAME}plugin PRIVATE
+    <QDebug>
+    <QFileInfo>
+    <QGuiApplication>
+    <QQmlEngine>
+    <QQuickWindow>
+)

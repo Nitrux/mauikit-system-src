@@ -76,3 +76,11 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/notifications_export.h
     DESTINATION ${KDE_INSTALL_INCLUDEDIR}/Maui/Core/Notifications
     COMPONENT Devel)
+
+target_precompile_headers(${PROJECT_NAME}plugin PRIVATE
+    <QDebug>
+    <QFileInfo>
+    <QGuiApplication>
+    <QQmlEngine>
+    <QQuickWindow>
+)

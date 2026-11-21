@@ -45,3 +45,18 @@ target_link_libraries(maui-bluetooth-obex-agent
 
 install(TARGETS MauiKitSystemBluetooth ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 install(TARGETS maui-bluetooth-obex-agent ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+
+target_precompile_headers(MauiKitSystemBluetooth PRIVATE
+    <QDebug>
+    <QFileInfo>
+    <QObject>
+    <QString>
+    <QQmlEngine>
+)
+
+target_precompile_headers(maui-bluetooth-obex-agent PRIVATE
+    <QDebug>
+    <QFileInfo>
+    <QObject>
+    <QString>
+)

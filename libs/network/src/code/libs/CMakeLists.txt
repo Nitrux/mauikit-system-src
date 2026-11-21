@@ -92,3 +92,11 @@ install(FILES
     ${CMAKE_CURRENT_BINARY_DIR}/mauikitsystemnetwork_export.h
     DESTINATION ${KDE_INSTALL_INCLUDEDIR}/Maui/Core/Network
     COMPONENT Devel)
+
+target_precompile_headers(MauiKitSystemNetwork PRIVATE
+    <QDebug>
+    <QFileInfo>
+    <QObject>
+    <QString>
+    <QQmlEngine>
+)

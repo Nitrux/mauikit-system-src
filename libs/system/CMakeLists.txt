@@ -72,3 +72,10 @@ install(FILES
     "${CMAKE_CURRENT_BINARY_DIR}/mauikitsystemcontrol_version.h"
     DESTINATION ${KDE_INSTALL_INCLUDEDIR}/Maui/Core/System
     COMPONENT Devel)
+
+target_precompile_headers(${PROJECT_NAME} PRIVATE
+    <QDebug>
+    <QFileInfo>
+    <QObject>
+    <QString>
+)
