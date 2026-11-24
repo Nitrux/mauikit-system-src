@@ -10,6 +10,10 @@ include(ECMQtDeclareLoggingCategory)
 
 project(MauiKitSystemNetwork LANGUAGES CXX VERSION ${MAUIKITSYSTEM_VERSION})
 
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+    set(CMAKE_INSTALL_PREFIX "/usr" CACHE PATH "Install path prefix" FORCE)
+endif()
+
 set(CMAKECONFIG_INSTALL_DIR "${KDE_INSTALL_CMAKEPACKAGEDIR}/MauiKitSystemNetwork")
 
 configure_package_config_file(

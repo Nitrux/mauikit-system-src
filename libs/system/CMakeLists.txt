@@ -6,6 +6,10 @@ cmake_minimum_required(VERSION 3.16)
 
 project(MauiKitSystemControl LANGUAGES CXX VERSION ${MAUIKITSYSTEM_VERSION})
 
+if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
+    set(CMAKE_INSTALL_PREFIX "/usr" CACHE PATH "Install path prefix" FORCE)
+endif()
+
 find_package(Qt6 ${REQUIRED_QT_VERSION} COMPONENTS Core DBus REQUIRED)
 find_package(KF6 ${REQUIRED_KF_VERSION} REQUIRED COMPONENTS BluezQt CoreAddons)
 
