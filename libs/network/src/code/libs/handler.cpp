@@ -29,7 +29,7 @@
 #include <ModemManagerQt/ModemDevice>
 
 #include <QDBusError>
-#include <QDBusConnectionInterface>
+#include <QDBusConnection>
 #include <QDBusMetaType>
 #include <QDBusPendingReply>
 #include <QDBusReply>
@@ -78,14 +78,8 @@ Handler::Handler(QObject *parent)
     , m_tmpWirelessEnabled(NetworkManager::isWirelessEnabled())
     , m_tmpWwanEnabled(NetworkManager::isWwanEnabled())
 {
-    bool secretServiceAvailable = false;
-    if (QDBusConnectionInterface *busInterface = QDBusConnection::sessionBus().interface()) {
-        const QDBusReply<bool> reply = busInterface->isServiceRegistered(QStringLiteral("org.freedesktop.secrets"));
-        secretServiceAvailable = reply.isValid() && reply.value();
-    }
-
     m_nmOwnedSecretsBackend = std::make_unique<NmOwnedBackend>();
-    m_keychainSecretsBackend = std::make_unique<KeychainBackend>(secretServiceAvailable);
+    m_keychainSecretsBackend = std::make_unique<KeychainBackend>();
     m_keychainSecretAgent = std::make_unique<KeychainSecretAgent>(m_keychainSecretsBackend.get(), this);
 
     if (!Configuration::self().hotspotConnectionPath().isEmpty()) {

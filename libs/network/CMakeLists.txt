@@ -74,6 +74,11 @@ endif()
 
 if(TARGET Qt6Keychain::Qt6Keychain)
     set(MAUIKIT_SYSTEM_NETWORK_QTKEYCHAIN_TARGET Qt6Keychain::Qt6Keychain)
+elseif(TARGET qt6keychain)
+    set(MAUIKIT_SYSTEM_NETWORK_QTKEYCHAIN_TARGET qt6keychain)
+endif()
+
+if(MAUIKIT_SYSTEM_NETWORK_QTKEYCHAIN_TARGET)
     add_compile_definitions(MAUIKIT_SYSTEM_NETWORK_HAS_QTKEYCHAIN=1)
 else()
     set(MAUIKIT_SYSTEM_NETWORK_QTKEYCHAIN_TARGET "")

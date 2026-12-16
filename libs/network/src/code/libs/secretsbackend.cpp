@@ -13,6 +13,9 @@
 #include <QList>
 #include <QPair>
 #include <QDBusConnection>
+#include <QDBusConnectionInterface>
+#include <QDBusReply>
+#include <QDBusPendingReply>
 #include <QDBusMetaType>
 #include <QDebug>
 #include <QObject>
@@ -137,12 +140,6 @@ NetworkManager::Setting::SecretFlags NmOwnedBackend::storageFlags() const
     return NetworkManager::Setting::None;
 }
 
-KeychainBackend::KeychainBackend(bool secretServiceAvailable, QObject *parent)
-    : QObject(parent)
-    , m_secretServiceAvailable(secretServiceAvailable)
-{
-}
-
 QString KeychainBackend::id() const
 {
     return QStringLiteral("keychain");
@@ -152,8 +149,10 @@ bool KeychainBackend::available() const
 {
 #if !MAUIKIT_SYSTEM_NETWORK_HAS_QTKEYCHAIN
     return false;
+#else
+    auto *bus = QDBusConnection::sessionBus().interface();
+    return bus && bus->isServiceRegistered(QStringLiteral("org.freedesktop.secrets")).value();
 #endif
-    return m_secretServiceAvailable;
 }
 
 QString KeychainBackend::keyForSecret(const QString &uuid, const QString &setting, const QString &key)
@@ -451,8 +450,8 @@ struct KeychainSecretAgent::PendingGetSecrets
     QString errorMessage;
 };
 
-KeychainSecretAgent::KeychainSecretAgent(KeychainBackend *backend, QObject *parent)
-    : NetworkManager::SecretAgent(QStringLiteral("org.mauikit.system.network"), parent)
+KeychainSecretAgent::KeychainSecretAgent(KeychainBackend *backend, QObject *parent, const QString &identifier)
+    : NetworkManager::SecretAgent(identifier, parent)
     , m_backend(backend)
 {
 }

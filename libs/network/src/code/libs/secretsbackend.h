@@ -62,7 +62,7 @@ class KeychainBackend final : public QObject, public SecretsBackend
 public:
     using BatchCallback = std::function<void(bool success, const QString &errorMessage)>;
 
-    explicit KeychainBackend(bool secretServiceAvailable, QObject *parent = nullptr);
+    using QObject::QObject;
 
     QString id() const override;
     bool available() const override;
@@ -76,7 +76,6 @@ public:
 
 private:
     static QString keyForSecret(const QString &uuid, const QString &setting, const QString &key);
-    bool m_secretServiceAvailable = false;
 };
 
 class KeychainSecretAgent final : public NetworkManager::SecretAgent
@@ -84,7 +83,8 @@ class KeychainSecretAgent final : public NetworkManager::SecretAgent
     Q_OBJECT
 
 public:
-    explicit KeychainSecretAgent(KeychainBackend *backend, QObject *parent = nullptr);
+    explicit KeychainSecretAgent(KeychainBackend *backend, QObject *parent = nullptr,
+                                 const QString &identifier = QStringLiteral("org.mauikit.system.network"));
 
 public Q_SLOTS:
     void CancelGetSecrets(const QDBusObjectPath &connectionPath, const QString &settingName) override;
