@@ -53,7 +53,7 @@ QPixmap NotificationsImageProvider::requestPixmap(const QString &id, QSize *real
         return QPixmap();
 
     // Get image from the daemon
-    NotificationImage *image = NotificationImagesStorage::instance()->get(notificationId);
+    const auto image = NotificationImagesStorage::instance()->snapshot(notificationId);
     if (!image)
         return QPixmap();
 

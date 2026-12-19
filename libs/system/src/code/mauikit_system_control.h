@@ -1,8 +1,11 @@
 #pragma once
 
 #include <QString>
+#include <QObject>
+#include <functional>
 #include <QStringList>
 #include <QVariantList>
+#include <QVariantMap>
 #include "control_export.h"
 
 namespace MauiKitSystem
@@ -11,6 +14,17 @@ CONTROL_EXPORT bool runCommandText(const QString &program,
                     const QStringList &arguments,
                     QString *stdOut = nullptr,
                     int timeoutMs = 350);
+
+// The callback runs on context's thread; destroying context kills the pending process.
+CONTROL_EXPORT void runCommandTextAsync(const QString &program,
+                    const QStringList &arguments,
+                    QObject *context,
+                    std::function<void(bool, const QString &)> callback,
+                    int timeoutMs = 350);
+
+// Call from context's thread. Returns false when a query is already in progress.
+CONTROL_EXPORT bool queryUsageAsync(const QString &diskPath, QObject *context,
+                                   std::function<void(const QVariantMap &)> callback);
 
 CONTROL_EXPORT int parseBatteryPercent(const QString &value);
 CONTROL_EXPORT QString systemUserRealName();
@@ -27,6 +41,8 @@ CONTROL_EXPORT bool controlCenterBluetoothAvailable();
 CONTROL_EXPORT bool controlCenterBluetoothEnabled();
 CONTROL_EXPORT int controlCenterBluetoothConnectedDeviceCount();
 CONTROL_EXPORT bool setControlCenterBluetoothEnabled(bool enabled);
+CONTROL_EXPORT void queryBluetoothStateAsync(QObject *context, std::function<void(const QVariantMap &)> callback);
+CONTROL_EXPORT void setControlCenterBluetoothEnabledAsync(bool enabled, QObject *context, std::function<void(bool)> callback);
 CONTROL_EXPORT bool readCpuUsagePercent(int *percent);
 CONTROL_EXPORT bool readRamUsagePercent(int *percent);
 CONTROL_EXPORT bool readDiskUsage(const QString &path, QString *usageText, int *percent);

@@ -22,6 +22,9 @@
 #include <QObject>
 #include <QDateTime>
 #include <QMetaType>
+#include <QSharedPointer>
+
+struct NotificationImage;
 
 class Notification
 {
@@ -33,6 +36,7 @@ public:
     QString appName;
     QString appIcon;
     QString image;
+    QSharedPointer<NotificationImage> imageData;
     QStringList actions;
     int timeout = -1;
     bool persistent = false;

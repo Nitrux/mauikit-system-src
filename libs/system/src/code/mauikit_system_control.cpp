@@ -11,6 +11,12 @@
 #include <QFile>
 #include <QFileInfo>
 #include <QProcess>
+#include <QFutureWatcher>
+#include <QtConcurrent>
+#include <QTimer>
+#include <memory>
+#include <atomic>
+#include <QThread>
 #include <QRegularExpression>
 #include <QtGlobal>
 #include <cmath>
@@ -19,6 +25,87 @@
 
 namespace MauiKitSystem
 {
+bool queryUsageAsync(const QString &diskPath, QObject *context,
+                     std::function<void(const QVariantMap &)> callback)
+{
+    if (!context || context->thread() != QThread::currentThread() || context->findChild<QObject *>(QStringLiteral("mauikitUsageQuery"), Qt::FindDirectChildrenOnly))
+        return false;
+    auto *watcher = new QFutureWatcher<QVariantMap>(context);
+    watcher->setObjectName(QStringLiteral("mauikitUsageQuery"));
+    QObject::connect(watcher, &QFutureWatcher<QVariantMap>::finished, context, [watcher, callback = std::move(callback)]() {
+        const auto result = watcher->result();
+        watcher->setObjectName({});
+        watcher->deleteLater();
+        callback(result);
+    });
+    watcher->setFuture(QtConcurrent::run([diskPath]() {
+        QVariantMap result;
+        int percent = 0;
+        if (readCpuUsagePercent(&percent))
+            result.insert(QStringLiteral("cpuPercent"), percent);
+        if (readRamUsagePercent(&percent))
+            result.insert(QStringLiteral("ramPercent"), percent);
+        QString usage;
+        if (readDiskUsage(diskPath, &usage, &percent))
+        {
+            result.insert(QStringLiteral("diskPercent"), percent);
+            result.insert(QStringLiteral("diskUsage"), usage);
+        }
+        result.insert(QStringLiteral("partitions"), diskUsagePartitionOptions(diskPath));
+        QString batteryPath;
+        bool mainsOnline = false;
+        if (batteryPowerSupplyState(&batteryPath, &mainsOnline))
+        {
+            result.insert(QStringLiteral("batteryPath"), batteryPath);
+            result.insert(QStringLiteral("mainsOnline"), mainsOnline);
+            QString capacity, status;
+            if (readBatteryCharge(batteryPath, &capacity, &status))
+            {
+                result.insert(QStringLiteral("batteryCapacity"), capacity);
+                result.insert(QStringLiteral("batteryStatus"), status);
+            }
+        }
+        return result;
+    }));
+    return true;
+}
+
+void runCommandTextAsync(const QString &program, const QStringList &arguments, QObject *context,
+                         std::function<void(bool, const QString &)> callback, int timeoutMs)
+{
+    if (!context)
+        return;
+    QMetaObject::invokeMethod(context, [program, arguments, context, callback = std::move(callback), timeoutMs]() {
+        auto *process = new QProcess;
+        auto *timer = new QTimer(process);
+        timer->setSingleShot(true);
+        auto timedOut = std::make_shared<bool>(false);
+        QObject::connect(context, &QObject::destroyed, process, &QProcess::kill);
+        QObject::connect(timer, &QTimer::timeout, process, [process, timedOut]() {
+            *timedOut = true;
+            process->kill();
+        });
+        QObject::connect(process, &QProcess::finished, context,
+                         [process, callback, timedOut](int exitCode, QProcess::ExitStatus status) {
+            callback(!*timedOut && status == QProcess::NormalExit && exitCode == 0,
+                     QString::fromUtf8(process->readAllStandardOutput()));
+        });
+        QObject::connect(process, &QProcess::errorOccurred, context,
+                         [callback](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                callback(false, {});
+        });
+        QObject::connect(process, &QProcess::finished, process, &QObject::deleteLater);
+        QObject::connect(process, &QProcess::errorOccurred, process, [process](QProcess::ProcessError error) {
+            if (error == QProcess::FailedToStart)
+                process->deleteLater();
+        });
+        process->setStandardErrorFile(QProcess::nullDevice());
+        process->start(program, arguments);
+        timer->start(qMax(1, timeoutMs));
+    }, Qt::QueuedConnection);
+}
+
 bool runCommandText(const QString &program,
                     const QStringList &arguments,
                     QString *stdOut,
@@ -261,6 +348,44 @@ bool controlCenterBluetoothEnabled()
 int controlCenterBluetoothConnectedDeviceCount()
 {
     return BluetoothControlBackend::instance()->connectedDeviceCount();
+}
+
+namespace {
+std::atomic<quint64> bluetoothRequestId{0};
+}
+
+void queryBluetoothStateAsync(QObject *context, std::function<void(const QVariantMap &)> callback)
+{
+    if (!context)
+        return;
+    auto *backend = BluetoothControlBackend::instance();
+    const auto id = ++bluetoothRequestId;
+    auto connection = std::make_shared<QMetaObject::Connection>();
+    *connection = QObject::connect(backend, &BluetoothControlBackend::stateRequestFinished, context,
+        [id, callback = std::move(callback), connection](quint64 requestId, const QVariantMap &state) {
+            if (requestId != id)
+                return;
+            QObject::disconnect(*connection);
+            callback(state);
+        });
+    QMetaObject::invokeMethod(backend, [backend, id]() { backend->requestState(id); }, Qt::QueuedConnection);
+}
+
+void setControlCenterBluetoothEnabledAsync(bool enabled, QObject *context, std::function<void(bool)> callback)
+{
+    if (!context)
+        return;
+    auto *backend = BluetoothControlBackend::instance();
+    const auto id = ++bluetoothRequestId;
+    auto connection = std::make_shared<QMetaObject::Connection>();
+    *connection = QObject::connect(backend, &BluetoothControlBackend::enabledRequestFinished, context,
+        [id, callback = std::move(callback), connection](quint64 requestId, bool ok) {
+            if (requestId != id)
+                return;
+            QObject::disconnect(*connection);
+            callback(ok);
+        });
+    QMetaObject::invokeMethod(backend, [backend, id, enabled]() { backend->requestEnabled(id, enabled); }, Qt::QueuedConnection);
 }
 
 bool setControlCenterBluetoothEnabled(bool enabled)

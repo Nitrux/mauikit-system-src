@@ -156,7 +156,7 @@ uint NotificationServer::Notify(const QString &app_name,
     }
 
     // Store image
-    NotificationImagesStorage::instance()->add(id, notificationImage);
+    notification.imageData = NotificationImagesStorage::instance()->addShared(id, notificationImage);
 
     uint pid = 0;
     QDBusReply<uint> pidReply = connection().interface()->servicePid(message().service());

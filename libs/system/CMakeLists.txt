@@ -10,7 +10,7 @@ if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
     set(CMAKE_INSTALL_PREFIX "/usr" CACHE PATH "Install path prefix" FORCE)
 endif()
 
-find_package(Qt6 ${REQUIRED_QT_VERSION} COMPONENTS Core DBus REQUIRED)
+find_package(Qt6 ${REQUIRED_QT_VERSION} COMPONENTS Core Concurrent DBus REQUIRED)
 find_package(KF6 ${REQUIRED_KF_VERSION} REQUIRED COMPONENTS BluezQt CoreAddons)
 
 include(GenerateExportHeader)
@@ -55,6 +55,7 @@ target_link_libraries(${PROJECT_NAME}
     KF6::CoreAddons
     PRIVATE
     Qt6::Core
+    Qt6::Concurrent
     Qt6::DBus
     KF6::BluezQt)
 

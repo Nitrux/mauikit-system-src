@@ -33,6 +33,12 @@ set(MAUIKITSYSTEM_VERSION 4.0.5)
 
 add_subdirectory(libs)
 
+option(MAUIKIT_SYSTEM_BUILD_TESTS "Build notification and process lifetime tests" OFF)
+if(MAUIKIT_SYSTEM_BUILD_TESTS)
+    enable_testing()
+    add_subdirectory(tests)
+endif()
+
 if(NOT TARGET uninstall)
     configure_file(
         "${CMAKE_CURRENT_SOURCE_DIR}/cmake_uninstall.cmake.in"

@@ -13,6 +13,8 @@
 #include <QMutexLocker>
 #include <QSet>
 #include <QThread>
+#include <QPointer>
+#include <memory>
 
 #include <type_traits>
 #include <utility>
@@ -106,6 +108,102 @@ void BluetoothControlBackend::ensureInitialized()
     if (!job->exec()) {
         qCWarning(MAUI_BT_CONTROL) << "Failed to initialize BluezQt manager";
     }
+}
+
+void BluetoothControlBackend::ensureInitializedAsync(std::function<void(bool)> callback)
+{
+    if (!m_manager)
+        m_manager = new BluezQt::Manager(this);
+    if (m_manager->isInitialized())
+    {
+        callback(true);
+        return;
+    }
+    if (m_initializationCallbacks.size() >= 512)
+    {
+        callback(false);
+        return;
+    }
+    m_initializationCallbacks.append(std::move(callback));
+    if (m_initializing)
+        return;
+    m_initializing = true;
+    auto *job = m_manager->init();
+    connect(job, &BluezQt::InitManagerJob::result, this, [this](BluezQt::InitManagerJob *job) {
+        m_initializing = false;
+        const auto callbacks = std::exchange(m_initializationCallbacks, {});
+        for (const auto &callback : callbacks)
+            callback(job->error() == BluezQt::Job::NoError);
+    });
+    job->start();
+}
+
+void BluetoothControlBackend::requestState(quint64 requestId)
+{
+    ensureInitializedAsync([this, requestId](bool ok) {
+        QVariantMap state{{QStringLiteral("available"), false},
+                          {QStringLiteral("enabled"), false},
+                          {QStringLiteral("connectedDevices"), 0},
+                          {QStringLiteral("valid"), ok}};
+        if (ok)
+        {
+            state[QStringLiteral("available")] = !m_manager->adapters().isEmpty();
+            for (const auto &adapter : m_manager->adapters())
+                if (adapter && adapter->isPowered())
+                    state[QStringLiteral("enabled")] = true;
+            QSet<QString> devices;
+            for (const auto &device : m_manager->devices())
+                if (device && device->isConnected())
+                    devices.insert(device->ubi());
+            state[QStringLiteral("connectedDevices")] = static_cast<int>(devices.size());
+        }
+        Q_EMIT stateRequestFinished(requestId, state);
+    });
+}
+
+void BluetoothControlBackend::requestEnabled(quint64 requestId, bool enabled)
+{
+    ensureInitializedAsync([this, requestId, enabled](bool ok) {
+        if (!ok)
+        {
+            Q_EMIT enabledRequestFinished(requestId, false);
+            return;
+        }
+        const auto adapters = m_manager->adapters();
+        struct Batch { int remaining = 0; bool ok = true; };
+        const auto batch = std::make_shared<Batch>();
+        for (const auto &adapter : adapters)
+            if (adapter)
+                ++batch->remaining;
+        if (batch->remaining == 0)
+        {
+            Q_EMIT enabledRequestFinished(requestId, false);
+            return;
+        }
+        for (const auto &adapter : adapters)
+        {
+            if (!adapter)
+                continue;
+            const QPointer<BluezQt::PendingCall> call = adapter->setPowered(enabled);
+            const auto completed = std::make_shared<bool>(false);
+            const auto finish = [this, batch, completed, call, requestId]() {
+                if (std::exchange(*completed, true))
+                    return;
+                batch->ok = batch->ok && call && call->error() == BluezQt::PendingCall::NoError;
+                if (--batch->remaining == 0)
+                    Q_EMIT enabledRequestFinished(requestId, batch->ok);
+            };
+            if (!call)
+            {
+                finish();
+                continue;
+            }
+            connect(call, &BluezQt::PendingCall::finished, this, [finish](BluezQt::PendingCall *) { finish(); });
+            connect(call, &QObject::destroyed, this, finish);
+            if (call->isFinished())
+                finish();
+        }
+    });
 }
 
 bool BluetoothControlBackend::isAvailable()
