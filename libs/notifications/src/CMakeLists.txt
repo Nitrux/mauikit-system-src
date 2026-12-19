@@ -62,6 +62,7 @@ target_include_directories(${PROJECT_NAME}  PUBLIC "$<BUILD_INTERFACE:${CMAKE_CU
 target_link_libraries(${PROJECT_NAME}plugin
     PRIVATE
     Qt6::Core
+    Qt6::Concurrent
     Qt6::Quick
     Qt6::DBus
     Qt6::Gui

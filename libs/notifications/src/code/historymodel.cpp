@@ -21,6 +21,9 @@
 #include "datehelper.h"
 
 #include <QSettings>
+#include <QCoreApplication>
+#include <QDebug>
+#include <QtConcurrent>
 #include <QDataStream>
 #include <QMetaEnum>
 #include <QIODevice>
@@ -28,6 +31,11 @@
 HistoryModel::HistoryModel(QObject *parent)
     : QAbstractListModel(parent)
 {
+    m_saveTimer.setSingleShot(true);
+    m_saveTimer.setInterval(400);
+    connect(&m_saveTimer, &QTimer::timeout, this, &HistoryModel::startWrite);
+    if (auto *app = QCoreApplication::instance())
+        connect(app, &QCoreApplication::aboutToQuit, this, &HistoryModel::flush);
     initDatas();
 }
 
@@ -131,17 +139,72 @@ void HistoryModel::clearAll()
     save();
 }
 
+HistoryModel::~HistoryModel()
+{
+    flush();
+}
+
 void HistoryModel::save()
 {
-    QSettings settings(QSettings::UserScope, QStringLiteral("cutefishos"), QStringLiteral("notifications"));
-    settings.clear();
+    m_dirty = true;
+    m_saveTimer.start();
+}
 
-    QByteArray datas;
-    QDataStream out(&datas, QIODevice::WriteOnly);
+void HistoryModel::startWrite()
+{
+    if (m_writeWatcher || !m_dirty)
+        return;
+    m_dirty = false;
+    auto snapshot = m_notifications;
+    // Image ownership stays on the GUI thread; history's existing disk format
+    // contains only the notification fields serialized by operator<<.
+    for (auto &notification : snapshot)
+        notification.imageData.clear();
+    auto *watcher = new QFutureWatcher<bool>(this);
+    m_writeWatcher = watcher;
+    connect(watcher, &QFutureWatcher<bool>::finished, this, [this, watcher]() { finishWrite(watcher); });
+    watcher->setFuture(QtConcurrent::run([snapshot = std::move(snapshot)]() {
+        QByteArray data;
+        QDataStream stream(&data, QIODevice::WriteOnly);
+        stream << snapshot;
+        if (stream.status() != QDataStream::Ok)
+            return false;
+        QSettings settings(QSettings::UserScope, QStringLiteral("cutefishos"), QStringLiteral("notifications"));
+        settings.setAtomicSyncRequired(true);
+        if (settings.value(QStringLiteral("datas")).toByteArray() == data)
+            return true;
+        settings.clear();
+        settings.setValue(QStringLiteral("datas"), data);
+        settings.sync();
+        return settings.status() == QSettings::NoError;
+    }));
+}
 
-    out << m_notifications;
+void HistoryModel::finishWrite(QFutureWatcher<bool> *watcher)
+{
+    if (m_writeWatcher != watcher)
+        return;
+    const bool saved = watcher->result();
+    m_writeWatcher = nullptr;
+    watcher->deleteLater();
+    if (!saved)
+        qWarning() << "Could not save notification history";
+    if (m_dirty && !m_flushing && !m_saveTimer.isActive())
+        m_saveTimer.start();
+}
 
-    settings.setValue("datas", datas);
+void HistoryModel::flush()
+{
+    m_saveTimer.stop();
+    m_flushing = true;
+    while (m_writeWatcher || m_dirty)
+    {
+        startWrite();
+        auto *watcher = m_writeWatcher;
+        watcher->future().waitForFinished();
+        finishWrite(watcher);
+    }
+    m_flushing = false;
 }
 
 void HistoryModel::initDatas()

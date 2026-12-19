@@ -20,6 +20,8 @@
 #pragma once
 
 #include <QAbstractListModel>
+#include <QFutureWatcher>
+#include <QTimer>
 #include "notification.h"
 
 /** @brief Stores notification history and provides operations to remove or persist it. */
@@ -46,6 +48,8 @@ public:
     Q_ENUM(Roles)
 
     explicit HistoryModel(QObject *parent = nullptr);
+    ~HistoryModel() override;
+    void flush();
 
     QVariant data(const QModelIndex &index, int role) const override;
     int rowCount(const QModelIndex &parent = QModelIndex()) const override;
@@ -60,5 +64,11 @@ public:
     void updateTime();
 
 private:
+    void startWrite();
+    void finishWrite(QFutureWatcher<bool> *watcher);
+    QTimer m_saveTimer;
+    QFutureWatcher<bool> *m_writeWatcher = nullptr;
+    bool m_dirty = false;
+    bool m_flushing = false;
     QVector<Notification> m_notifications;
 };

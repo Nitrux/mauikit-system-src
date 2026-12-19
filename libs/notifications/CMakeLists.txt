@@ -41,7 +41,7 @@ install(FILES "${CMAKE_CURRENT_BINARY_DIR}/mauikitsystemnotifications_version.h"
     DESTINATION ${KDE_INSTALL_INCLUDEDIR}/Maui/Core/Notifications
     COMPONENT Devel)
 
-find_package(Qt6 ${REQUIRED_QT_VERSION} COMPONENTS Core Quick DBus Gui REQUIRED)
+find_package(Qt6 ${REQUIRED_QT_VERSION} COMPONENTS Core Concurrent Quick DBus Gui REQUIRED)
 find_package(KF6 ${REQUIRED_KF_VERSION} REQUIRED COMPONENTS I18n)
 
 add_subdirectory(src)
