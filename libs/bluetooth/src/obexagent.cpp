@@ -150,7 +150,7 @@ QString ObexAgent::uniqueDestinationFor(const QString &fileName) const
 void ObexAgent::handleAgentReleased()
 {
     m_agentRegistered = false;
-    m_registerPending = false;
+    m_registerPending = nullptr;
     retryInitialization();
 }
 
@@ -195,7 +195,7 @@ void ObexAgent::handleOperationalChanged(bool operational)
     }
 
     m_agentRegistered = false;
-    m_registerPending = false;
+    m_registerPending = nullptr;
     if (!m_retryTimer.isActive()) {
         m_retryTimer.start();
     }
@@ -203,7 +203,9 @@ void ObexAgent::handleOperationalChanged(bool operational)
 
 void ObexAgent::handleRegisterAgentFinished(BluezQt::PendingCall *call)
 {
-    m_registerPending = false;
+    if (call != m_registerPending)
+        return;
+    m_registerPending = nullptr;
 
     if (!call) {
         if (!m_retryTimer.isActive()) {
@@ -212,12 +214,18 @@ void ObexAgent::handleRegisterAgentFinished(BluezQt::PendingCall *call)
         return;
     }
 
-    if (call->error() == BluezQt::PendingCall::NoError || call->error() == BluezQt::PendingCall::AlreadyExists) {
+    if (call->error() == BluezQt::PendingCall::NoError) {
         m_agentRegistered = true;
         qCInfo(MAUI_OBEX_AGENT) << "Registered OBEX receive agent";
         return;
     }
 
+    // AlreadyExists means obexd has an agent, which may belong to another process.
+    // BluezQt exports a new adaptor on each registration attempt.
+    if (m_receiveAgent) {
+        m_receiveAgent->deleteLater();
+        m_receiveAgent = nullptr;
+    }
     qCWarning(MAUI_OBEX_AGENT) << "Failed to register OBEX agent:" << call->errorText();
     if (!m_retryTimer.isActive()) {
         m_retryTimer.start();
@@ -348,7 +356,6 @@ void ObexAgent::registerAgent()
         m_receiveAgent = new ObexReceiveAgent(this);
     }
 
-    m_registerPending = true;
-    BluezQt::PendingCall *call = m_obexManager->registerAgent(m_receiveAgent);
-    connect(call, &BluezQt::PendingCall::finished, this, &ObexAgent::handleRegisterAgentFinished);
+    m_registerPending = m_obexManager->registerAgent(m_receiveAgent);
+    connect(m_registerPending, &BluezQt::PendingCall::finished, this, &ObexAgent::handleRegisterAgentFinished);
 }

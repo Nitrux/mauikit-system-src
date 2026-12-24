@@ -54,6 +54,6 @@ private:
     ObexReceiveAgent *m_receiveAgent = nullptr;
     bool m_startedObexd = false;
     bool m_managerInitStarted = false;
-    bool m_registerPending = false;
+    BluezQt::PendingCall *m_registerPending = nullptr;
     bool m_agentRegistered = false;
 };
