@@ -60,3 +60,8 @@ target_precompile_headers(maui-bluetooth-obex-agent PRIVATE
     <QObject>
     <QString>
 )
+
+add_executable(maui-bluetooth-pairing-agent pairingagent.cpp)
+set_target_properties(maui-bluetooth-pairing-agent PROPERTIES AUTOMOC ON)
+target_link_libraries(maui-bluetooth-pairing-agent PRIVATE Qt6::Core Qt6::DBus KF6::BluezQt KF6::I18n)
+install(TARGETS maui-bluetooth-pairing-agent ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
