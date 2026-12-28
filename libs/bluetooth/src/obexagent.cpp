@@ -14,15 +14,29 @@
 #include <BluezQt/PendingCall>
 #include <BluezQt/Request>
 
+#include <KLocalizedString>
 #include <QDBusConnection>
+#include <QDBusMessage>
+#include <QDBusReply>
 #include <QDBusConnectionInterface>
 #include <QDBusObjectPath>
 #include <QDateTime>
 #include <QDir>
 #include <QFileInfo>
+#include <QHash>
+#include <QLocale>
 #include <QLoggingCategory>
 #include <QPointer>
 #include <QStandardPaths>
+#include <QUuid>
+#include <functional>
+#include <utility>
+
+#ifdef Q_OS_LINUX
+#include <signal.h>
+#include <sys/prctl.h>
+#include <unistd.h>
+#endif
 
 Q_LOGGING_CATEGORY(MAUI_OBEX_AGENT, "org.mauikit.system.bluetooth.obexagent")
 
@@ -37,11 +51,16 @@ constexpr auto REGISTER_RETRY_INTERVAL_MS = 1500;
 
 class ObexReceiveAgent final : public BluezQt::ObexAgent
 {
+    Q_OBJECT
+
 public:
     explicit ObexReceiveAgent(::ObexAgent *controller)
         : BluezQt::ObexAgent(controller)
         , m_controller(controller)
     {
+        auto bus = QDBusConnection::sessionBus();
+        bus.connect(service, path, service, QStringLiteral("ActionInvoked"), this, SLOT(actionInvoked(uint,QString)));
+        bus.connect(service, path, service, QStringLiteral("NotificationClosed"), this, SLOT(notificationClosed(uint,uint)));
     }
 
     QDBusObjectPath objectPath() const override
@@ -51,40 +70,125 @@ public:
 
     void authorizePush(BluezQt::ObexTransferPtr transfer, BluezQt::ObexSessionPtr session, const BluezQt::Request<QString> &request) override
     {
-        Q_UNUSED(session)
-
-        QString fileName;
-        if (transfer) {
-            fileName = QFileInfo(transfer->name()).fileName();
-        }
-        if (fileName.isEmpty()) {
-            fileName = QStringLiteral("incoming-file");
-        }
-
-        if (!m_controller) {
-            request.cancel();
+        if (!m_controller || !transfer || m_id) {
+            request.reject();
             return;
         }
 
-        const QString destination = m_controller->uniqueDestinationFor(fileName);
-        qCInfo(MAUI_OBEX_AGENT) << "Authorizing incoming OBEX transfer to" << destination;
-        request.accept(destination);
+        QString name = QFileInfo(transfer->name()).fileName();
+        if (name.isEmpty() || name == QStringLiteral(".") || name == QStringLiteral(".."))
+            name = QStringLiteral("incoming-file");
+
+        const QString sender = session && !session->destination().isEmpty() ? session->destination() : i18n("Unknown device");
+        const QString size = transfer->size() ? QLocale().formattedDataSize(transfer->size()) : i18n("Unknown size");
+        const QString key = QUuid::createUuid().toString(QUuid::WithoutBraces);
+        auto call = notification(i18n("Incoming Bluetooth file"),
+                                 i18n("Receive %1 (%2) from %3?", name.toHtmlEscaped(), size, sender.toHtmlEscaped()));
+        call << QStringList{QStringLiteral("reject"), i18n("Reject"), key, i18n("Accept")}
+             << QVariantMap{{QStringLiteral("urgency"), QVariant::fromValue(uchar(2))}} << 0;
+        const QDBusReply<uint> reply = QDBusConnection::sessionBus().call(call, QDBus::Block, 3000);
+        if (!reply.isValid() || !reply.value()) {
+            qCWarning(MAUI_OBEX_AGENT) << "Cannot display Bluetooth transfer request:" << reply.error().message();
+            request.reject();
+            return;
+        }
+
+        m_id = reply.value();
+        m_acceptKey = key;
+        m_respond = [this, request, transfer, name](bool accepted) {
+            if (!accepted || !m_controller) {
+                request.reject();
+                return;
+            }
+
+            const QString destination = m_controller->uniqueDestinationFor(name);
+            auto *item = transfer.data();
+            m_active.insert(item, transfer);
+            connect(item, &BluezQt::ObexTransfer::statusChanged, this,
+                    [this, item, destination](BluezQt::ObexTransfer::Status status) {
+                if (status != BluezQt::ObexTransfer::Complete && status != BluezQt::ObexTransfer::Error)
+                    return;
+                if (m_active.remove(item))
+                    reportResult(status == BluezQt::ObexTransfer::Complete, QFileInfo(destination).fileName());
+            }, Qt::QueuedConnection);
+            request.accept(destination);
+        };
+        QTimer::singleShot(55000, this, [this, key] {
+            if (m_id && m_acceptKey == key)
+                respond(false);
+        });
     }
 
     void cancel() override
     {
-        qCInfo(MAUI_OBEX_AGENT) << "Incoming OBEX transfer authorization canceled";
+        m_respond = {};
+        closePrompt();
     }
 
     void release() override
     {
-        qCInfo(MAUI_OBEX_AGENT) << "OBEX agent released by obexd";
-        if (m_controller) {
+        cancel();
+        if (m_controller)
             m_controller->handleAgentReleased();
-        }
+    }
+
+    void disconnected()
+    {
+        cancel();
+        for (const auto &transfer : std::as_const(m_active))
+            reportResult(false, QFileInfo(transfer->name()).fileName());
+        m_active.clear();
+    }
+
+private Q_SLOTS:
+    void actionInvoked(uint id, const QString &key)
+    {
+        if (m_id && m_id == id)
+            respond(key == m_acceptKey);
+    }
+
+    void notificationClosed(uint id, uint)
+    {
+        if (m_id && m_id == id)
+            respond(false);
     }
 
 private:
+    QDBusMessage notification(const QString &title, const QString &body) const
+    {
+        auto call = QDBusMessage::createMethodCall(service, path, service, QStringLiteral("Notify"));
+        call << i18n("Bluetooth") << 0u << QStringLiteral("bluetooth") << title << body;
+        return call;
+    }
+
+    void reportResult(bool success, const QString &name) const
+    {
+        auto call = notification(success ? i18n("Bluetooth file received") : i18n("Bluetooth transfer failed"), name.toHtmlEscaped());
+        call << QStringList{} << QVariantMap{} << -1;
+        QDBusConnection::sessionBus().send(call);
+    }
+
+    void closePrompt()
+    {
+        if (m_id) {
+            auto call = QDBusMessage::createMethodCall(service, path, service, QStringLiteral("CloseNotification"));
+            QDBusConnection::sessionBus().send(call << std::exchange(m_id, 0u));
+        }
+    }
+
+    void respond(bool accepted)
+    {
+        closePrompt();
+        auto reply = std::move(m_respond);
+        reply(accepted);
+    }
+
+    const QString service = QStringLiteral("org.freedesktop.Notifications");
+    const QString path = QStringLiteral("/org/freedesktop/Notifications");
+    uint m_id = 0;
+    QString m_acceptKey;
+    std::function<void(bool)> m_respond;
+    QHash<BluezQt::ObexTransfer *, BluezQt::ObexTransferPtr> m_active;
     QPointer<::ObexAgent> m_controller;
 };
 
@@ -101,6 +205,8 @@ ObexAgent::ObexAgent(QObject *parent)
 
 ObexAgent::~ObexAgent()
 {
+    // waitForFinished() can emit finished() and trigger another launch.
+    m_obexdProcess.disconnect(this);
     if (m_startedObexd && m_obexdProcess.state() != QProcess::NotRunning) {
         m_obexdProcess.terminate();
         if (!m_obexdProcess.waitForFinished(3000)) {
@@ -194,6 +300,8 @@ void ObexAgent::handleOperationalChanged(bool operational)
         return;
     }
 
+    if (m_receiveAgent)
+        m_receiveAgent->disconnected();
     m_agentRegistered = false;
     m_registerPending = nullptr;
     if (!m_retryTimer.isActive()) {
@@ -302,15 +410,21 @@ bool ObexAgent::ensureObexdRunning()
     const QString rootPath = obexRootPath();
     const QStringList arguments = {
         QStringLiteral("-n"),
-        QStringLiteral("-a"),
         QStringLiteral("--symlinks"),
-        QStringLiteral("--noplugin=pbap,mas"),
+        QStringLiteral("--noplugin=pbap,mas,irmc"),
         QStringLiteral("--root=%1").arg(rootPath),
     };
 
     m_obexdProcess.setProgram(binary);
     m_obexdProcess.setArguments(arguments);
     m_obexdProcess.setProcessChannelMode(QProcess::ForwardedChannels);
+#ifdef Q_OS_LINUX
+    // Stop our daemon even when the agent exits without running its destructor.
+    m_obexdProcess.setChildProcessModifier([parentPid = getpid()] {
+        if (prctl(PR_SET_PDEATHSIG, SIGTERM) == -1 || getppid() != parentPid)
+            _exit(1);
+    });
+#endif
     m_obexdProcess.start();
 
     if (!m_obexdProcess.waitForStarted(3000)) {
@@ -359,3 +473,5 @@ void ObexAgent::registerAgent()
     m_registerPending = m_obexManager->registerAgent(m_receiveAgent);
     connect(m_registerPending, &BluezQt::PendingCall::finished, this, &ObexAgent::handleRegisterAgentFinished);
 }
+
+#include "obexagent.moc"
