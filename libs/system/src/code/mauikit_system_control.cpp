@@ -1,6 +1,10 @@
 #include "mauikit_system_control.h"
 #include "bluetoothcontrolbackend.h"
 
+#include <NetworkManagerQt/Device>
+#include <NetworkManagerQt/Manager>
+#include <QCoreApplication>
+#include <QSettings>
 #include <QByteArray>
 #include <QDir>
 #include <QJsonArray>
@@ -283,14 +287,58 @@ bool isWirelessInterface(const QString &interfaceName)
     return interfaceName.startsWith(QLatin1String("wl"), Qt::CaseInsensitive);
 }
 
+static void trackRtl8852ceWifi()
+{
+    // Since firmware version 0.27.122.0, Wi-Fi activity on the Realtek RTL8852CE
+    // has been reported to cause Bluetooth audio stuttering. Restore the saved Wi-Fi
+    // state at login so users who disabled it before pairing can keep it off after reboot.
+    // Control Center also probes from worker threads. Keep the notifier on the main thread.
+    static std::atomic_bool started{false};
+    auto *app = QCoreApplication::instance();
+    if (!app || started.exchange(true))
+        return;
+
+    QMetaObject::invokeMethod(app, [app] {
+        for (const auto &device : NetworkManager::networkInterfaces()) {
+            if (!device || device->type() != NetworkManager::Device::Wifi)
+                continue;
+
+            QFile uevent(QStringLiteral("/sys/class/net/%1/device/uevent").arg(device->interfaceName()));
+            if (!uevent.open(QIODevice::ReadOnly) || !uevent.readAll().split('\n').contains("PCI_ID=10EC:C852"))
+                continue;
+
+            auto *settings = new QSettings(QSettings::IniFormat, QSettings::UserScope,
+                                           QStringLiteral("MauiKit"), QStringLiteral("SystemNetwork"), app);
+            const QString key = QStringLiteral("RTL8852CE/WirelessEnabled");
+            const bool current = NetworkManager::isWirelessEnabled();
+            const bool saved = settings->value(key, current).toBool();
+            QObject::connect(NetworkManager::notifier(), &NetworkManager::Notifier::wirelessEnabledChanged,
+                             settings, [settings, key](bool enabled) {
+                settings->setValue(key, enabled);
+                settings->sync();
+            });
+            if (saved != current)
+                NetworkManager::setWirelessEnabled(saved);
+            else if (!settings->contains(key))
+                settings->setValue(key, current);
+            return;
+        }
+
+        // NetworkManager may still be discovering the adapter at login.
+        started.store(false);
+    }, Qt::QueuedConnection);
+}
+
 bool controlCenterWirelessAvailable()
 {
     QDir netDir(QStringLiteral("/sys/class/net"));
     const QStringList interfaces = netDir.entryList(QDir::Dirs | QDir::NoDotAndDotDot);
     for (const QString &interfaceName : interfaces)
     {
-        if (isWirelessInterface(interfaceName))
+        if (isWirelessInterface(interfaceName)) {
+            trackRtl8852ceWifi();
             return true;
+        }
     }
 
     return false;

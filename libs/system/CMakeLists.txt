@@ -11,7 +11,7 @@ if(CMAKE_INSTALL_PREFIX_INITIALIZED_TO_DEFAULT)
 endif()
 
 find_package(Qt6 ${REQUIRED_QT_VERSION} COMPONENTS Core Concurrent DBus REQUIRED)
-find_package(KF6 ${REQUIRED_KF_VERSION} REQUIRED COMPONENTS BluezQt CoreAddons)
+find_package(KF6 ${REQUIRED_KF_VERSION} REQUIRED COMPONENTS BluezQt CoreAddons NetworkManagerQt)
 
 include(GenerateExportHeader)
 
@@ -57,7 +57,8 @@ target_link_libraries(${PROJECT_NAME}
     Qt6::Core
     Qt6::Concurrent
     Qt6::DBus
-    KF6::BluezQt)
+    KF6::BluezQt
+    KF6::NetworkManagerQt)
 
 generate_export_header(${PROJECT_NAME} BASE_NAME Control)
 set_target_properties(${PROJECT_NAME} PROPERTIES
